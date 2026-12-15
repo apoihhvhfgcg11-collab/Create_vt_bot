@@ -386,6 +386,8 @@ async def photo_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await message.reply_text("✅ Welcome Photo ಸೆಟ್ ಆಯಿತು!")
 
 
+# ================= NEW MEMBER WELCOME =================
+
 async def new_member(update: Update, context: ContextTypes.DEFAULT_TYPE):
     message = update.message
 
@@ -405,19 +407,23 @@ async def new_member(update: Update, context: ContextTypes.DEFAULT_TYPE):
         except TelegramError:
             logger.warning("Old welcome could not be deleted.")
 
-    share_text = (
-    f"Group Link Join\n"
-    f"{GROUP_LINK}\n"
-    f"{GROUP_LINK}\n\n"
-    f"Channel Link Join\n"
-    f"{SHARE_CHANNEL_LINK}\n"
-    f"{SHARE_CHANNEL_LINK}"
-)
+    # ================= SHARE LINKS =================
 
-share_url = (
-    "https://t.me/share/url?text="
-    + quote(share_text)
-)
+    share_text = (
+        f"Group Link Join\n"
+        f"{GROUP_LINK}\n"
+        f"{GROUP_LINK}\n\n"
+        f"Channel Link Join\n"
+        f"{SHARE_CHANNEL_LINK}\n"
+        f"{SHARE_CHANNEL_LINK}"
+    )
+
+    share_url = (
+        "https://t.me/share/url?text="
+        + quote(share_text)
+    )
+
+    # ================= BUTTONS =================
 
     keyboard = InlineKeyboardMarkup([
         [
@@ -426,18 +432,20 @@ share_url = (
                 url=share_url
             ),
             InlineKeyboardButton(
-                "🔵Open🔓",
+                "🔵Open🔒",
                 callback_data="open_group"
             )
         ]
     ])
 
+    # ================= WELCOME TEXT =================
+
     text = (
-    "Welcome! 🎉\n\n"
-    "Step 1 - Click Share Button\n"
-    "Step 2 - Share 1/3 Numbers 🔁\n"
-    "Step 3 - Wait For 2 Mins 🕥\n"
-    "Step 4 - Click Open Button Done ✅"
+        "Welcome! 🎉\n\n"
+        "Step 1 - Click Share Button\n"
+        "Step 2 - Share 2/3 Numbers 🔁\n"
+        "Step 3 - Wait For 2 Mins 🕥\n"
+        "Step 4 - Click Open Button Done ✅"
     )
 
     photo_id = get_setting("photo_id")
