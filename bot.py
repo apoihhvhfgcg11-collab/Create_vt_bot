@@ -35,6 +35,12 @@ CHANNEL_1_LINK = "https://t.me/+dZh6hQxZXkxhZTE1"
 CHANNEL_2_LINK = "https://t.me/+3XFwhQkfJOM1MjE9"
 FINAL_BUTTON_LINK = "https://t.me/+kMgi2DapdGswNjc1"
 
+# SHARE CHANNEL LINK
+SHARE_CHANNEL_LINK = "https://t.me/+N1Vh2XFTsf9hYmZl"
+
+# VIP MESSAGE DELETE TIME: 24 HOURS
+VIP_DELETE_SECONDS = 24 * 60 * 60
+
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s - %(levelname)s - %(message)s"
@@ -77,6 +83,16 @@ def init_db():
         CREATE TABLE IF NOT EXISTS welcomes (
             chat_id INTEGER PRIMARY KEY,
             message_id INTEGER
+        )
+    """)
+
+    # VIP messages scheduled for deletion
+    cur.execute("""
+        CREATE TABLE IF NOT EXISTS vip_messages (
+            chat_id INTEGER,
+            message_id INTEGER,
+            delete_at INTEGER,
+            PRIMARY KEY (chat_id, message_id)
         )
     """)
 
@@ -153,6 +169,81 @@ def get_welcome(chat_id):
     return row[0] if row else None
 
 
+# ================= VIP MESSAGE DELETE DATABASE =================
+
+def save_vip_message(chat_id, message_id):
+    delete_at = int(time.time()) + VIP_DELETE_SECONDS
+
+    con = db()
+    con.execute(
+        """
+        INSERT OR REPLACE INTO vip_messages
+        (chat_id, message_id, delete_at)
+        VALUES (?, ?, ?)
+        """,
+        (chat_id, message_id, delete_at)
+    )
+    con.commit()
+    con.close()
+
+
+def get_due_vip_messages():
+    con = db()
+    rows = con.execute(
+        """
+        SELECT chat_id, message_id
+        FROM vip_messages
+        WHERE delete_at <= ?
+        """,
+        (int(time.time()),)
+    ).fetchall()
+    con.close()
+    return rows
+
+
+def remove_vip_message(chat_id, message_id):
+    con = db()
+    con.execute(
+        """
+        DELETE FROM vip_messages
+        WHERE chat_id=? AND message_id=?
+        """,
+        (chat_id, message_id)
+    )
+    con.commit()
+    con.close()
+
+
+async def vip_delete_worker(application):
+    while True:
+        due_messages = get_due_vip_messages()
+
+        for chat_id, message_id in due_messages:
+            try:
+                await application.bot.delete_message(
+                    chat_id=chat_id,
+                    message_id=message_id
+                )
+
+                logger.info(
+                    "VIP MESSAGE DELETED: User %s | Message %s",
+                    chat_id,
+                    message_id
+                )
+
+            except TelegramError:
+                logger.warning(
+                    "VIP message deletion failed: User %s | Message %s",
+                    chat_id,
+                    message_id
+                )
+
+            finally:
+                remove_vip_message(chat_id, message_id)
+
+        await asyncio.sleep(30)
+
+
 # ================= ADMIN CHECK =================
 
 async def is_admin(update, context):
@@ -179,6 +270,7 @@ COMMAND_TEXT = """
 /hi
 
 """
+
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user = update.effective_user
@@ -306,25 +398,32 @@ async def new_member(update: Update, context: ContextTypes.DEFAULT_TYPE):
         except TelegramError:
             logger.warning("Old welcome could not be deleted.")
 
-    share_text = (
-    "Group Link:\n\n"
-    "Channel Link:\n"
-    "https://t.me/+N1Vh2XFTsf9hYmZl"
-)
+    # ================= SHARE BUTTON =================
 
-keyboard = InlineKeyboardMarkup([
-    [
-        InlineKeyboardButton(
-            "📤 Share Maximum 3",
-            url="https://t.me/share/url?url=" + quote(GROUP_LINK)
-            + "&text=" + quote(share_text)
-        ),
-        InlineKeyboardButton(
-            "🔓 Open🔵",
-            callback_data="open_group"
-        )
-    ]
-])
+    share_text = (
+        f"Group Link:\n{GROUP_LINK}\n\n"
+        f"Channel Link:\n{SHARE_CHANNEL_LINK}"
+    )
+
+    share_url = (
+        "https://t.me/share/url?url="
+        + quote(GROUP_LINK)
+        + "&text="
+        + quote(share_text)
+    )
+
+    keyboard = InlineKeyboardMarkup([
+        [
+            InlineKeyboardButton(
+                "📤 Share Maximum 3",
+                url=share_url
+            ),
+            InlineKeyboardButton(
+                "🔓 Open🔵",
+                callback_data="open_group"
+            )
+        ]
+    ])
 
     text = "Welcome! Share the group link and continue 📩"
 
@@ -415,15 +514,22 @@ async def join_request(update: Update, context: ContextTypes.DEFAULT_TYPE):
     )
 
     try:
-        await context.bot.send_message(
+        sent_vip = await context.bot.send_message(
             chat_id=user.id,
             text=vip_message,
             reply_markup=keyboard,
             disable_web_page_preview=True
         )
 
+        # ಈ VIP ಮೆಸೇಜ್ ಮಾತ್ರ 24 ಗಂಟೆಗಳ ನಂತರ ಡಿಲೀಟ್ ಆಗುತ್ತದೆ
+        save_vip_message(
+            user.id,
+            sent_vip.message_id
+        )
+
         logger.info(
-            "VIP PERSONAL MESSAGE SENT: User %s | Channel %s",
+            "VIP PERSONAL MESSAGE SENT: User %s | Channel %s | "
+            "Will delete after 24 hours",
             user.id,
             channel.id
         )
@@ -532,6 +638,11 @@ async def run_bot():
         allowed_updates=Update.ALL_TYPES
     )
 
+    # VIP ಮೆಸೇಜ್‌ಗಳ 24 ಗಂಟೆಯ ಡಿಲೀಟ್ ಪರಿಶೀಲನೆ
+    delete_task = asyncio.create_task(
+        vip_delete_worker(application)
+    )
+
     logger.info(
         "Bot started - All Admin Channels Auto Accept Enabled"
     )
@@ -539,6 +650,13 @@ async def run_bot():
     try:
         await asyncio.Event().wait()
     finally:
+        delete_task.cancel()
+
+        try:
+            await delete_task
+        except asyncio.CancelledError:
+            pass
+
         await application.updater.stop()
         await application.stop()
         await application.shutdown()
