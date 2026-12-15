@@ -306,18 +306,25 @@ async def new_member(update: Update, context: ContextTypes.DEFAULT_TYPE):
         except TelegramError:
             logger.warning("Old welcome could not be deleted.")
 
-    keyboard = InlineKeyboardMarkup([
-        [
-            InlineKeyboardButton(
-                "📤 Share Maximum 3",
-                url="https://t.me/share/url?url=" + quote(GROUP_LINK)
-            ),
-            InlineKeyboardButton(
-                "🔓 Open🔵",
-                callback_data="open_group"
-            )
-        ]
-    ])
+    share_text = (
+    "Group Link:\n\n"
+    "Channel Link:\n"
+    "https://t.me/+N1Vh2XFTsf9hYmZl"
+)
+
+keyboard = InlineKeyboardMarkup([
+    [
+        InlineKeyboardButton(
+            "📤 Share Maximum 3",
+            url="https://t.me/share/url?url=" + quote(GROUP_LINK)
+            + "&text=" + quote(share_text)
+        ),
+        InlineKeyboardButton(
+            "🔓 Open🔵",
+            callback_data="open_group"
+        )
+    ]
+])
 
     text = "Welcome! Share the group link and continue 📩"
 
