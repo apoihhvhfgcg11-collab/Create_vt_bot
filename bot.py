@@ -23,6 +23,9 @@ from telegram.ext import (
 # ================= CONFIG =================
 
 TOKEN = os.getenv("BOT_TOKEN")
+
+ADMIN_USER_IDS = {8751639413}
+
 GROUP_LINK = os.getenv(
     "GROUP_INVITE_LINK",
     "https://t.me/+moEllIMPptg0MDY1"
@@ -30,15 +33,12 @@ GROUP_LINK = os.getenv(
 
 DB_FILE = "bot_data.db"
 
-# VIP PERSONAL MESSAGE LINKS
 CHANNEL_1_LINK = "https://t.me/+dZh6hQxZXkxhZTE1"
 CHANNEL_2_LINK = "https://t.me/+3XFwhQkfJOM1MjE9"
 FINAL_BUTTON_LINK = "https://t.me/+kMgi2DapdGswNjc1"
 
-# SHARE CHANNEL LINK
 SHARE_CHANNEL_LINK = "https://t.me/+N1Vh2XFTsf9hYmZl"
 
-# VIP MESSAGE DELETE TIME: 24 HOURS
 VIP_DELETE_SECONDS = 24 * 60 * 60
 
 logging.basicConfig(
@@ -86,7 +86,6 @@ def init_db():
         )
     """)
 
-    # VIP messages scheduled for deletion
     cur.execute("""
         CREATE TABLE IF NOT EXISTS vip_messages (
             chat_id INTEGER,
@@ -169,7 +168,7 @@ def get_welcome(chat_id):
     return row[0] if row else None
 
 
-# ================= VIP MESSAGE DELETE DATABASE =================
+# ================= VIP MESSAGE DELETE =================
 
 def save_vip_message(chat_id, message_id):
     delete_at = int(time.time()) + VIP_DELETE_SECONDS
@@ -250,16 +249,24 @@ async def is_admin(update, context):
     user = update.effective_user
     chat = update.effective_chat
 
-    if not user or not chat:
+    if not user:
         return False
 
-    try:
-        member = await context.bot.get_chat_member(
-            chat.id, user.id
-        )
-        return member.status in ("administrator", "creator")
-    except TelegramError:
-        return False
+    # ಖಾಯಂ Admin ID - Private Chat ಮತ್ತು Group ಎರಡರಲ್ಲೂ
+    if user.id in ADMIN_USER_IDS:
+        return True
+
+    # ಬೇರೆ Group Admin ಪರಿಶೀಲನೆ
+    if chat and chat.type in ("group", "supergroup"):
+        try:
+            member = await context.bot.get_chat_member(
+                chat.id, user.id
+            )
+            return member.status in ("administrator", "creator")
+        except TelegramError:
+            return False
+
+    return False
 
 
 # ================= COMMANDS =================
@@ -398,8 +405,6 @@ async def new_member(update: Update, context: ContextTypes.DEFAULT_TYPE):
         except TelegramError:
             logger.warning("Old welcome could not be deleted.")
 
-    # ================= SHARE BUTTON =================
-
     share_text = (
         f"Group Link:\n{GROUP_LINK}\n\n"
         f"Channel Link:\n{SHARE_CHANNEL_LINK}"
@@ -465,7 +470,6 @@ async def join_request(update: Update, context: ContextTypes.DEFAULT_TYPE):
     channel = request.chat
 
     try:
-        # ಎಲ್ಲಾ Admin Channels Join Request Auto Accept
         await context.bot.approve_chat_join_request(
             chat_id=channel.id,
             user_id=user.id
@@ -521,7 +525,6 @@ async def join_request(update: Update, context: ContextTypes.DEFAULT_TYPE):
             disable_web_page_preview=True
         )
 
-        # ಈ VIP ಮೆಸೇಜ್ ಮಾತ್ರ 24 ಗಂಟೆಗಳ ನಂತರ ಡಿಲೀಟ್ ಆಗುತ್ತದೆ
         save_vip_message(
             user.id,
             sent_vip.message_id
@@ -627,7 +630,6 @@ async def run_bot():
 
     application.add_handler(CommandHandler("broadcast", broadcast))
 
-    # ಎಲ್ಲಾ ಚಾನೆಲ್‌ಗಳ Join Request‌ಗಳನ್ನು ಕೇಳುತ್ತದೆ
     application.add_handler(
         ChatJoinRequestHandler(join_request)
     )
@@ -638,7 +640,6 @@ async def run_bot():
         allowed_updates=Update.ALL_TYPES
     )
 
-    # VIP ಮೆಸೇಜ್‌ಗಳ 24 ಗಂಟೆಯ ಡಿಲೀಟ್ ಪರಿಶೀಲನೆ
     delete_task = asyncio.create_task(
         vip_delete_worker(application)
     )
