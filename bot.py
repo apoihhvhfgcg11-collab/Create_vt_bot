@@ -174,31 +174,9 @@ async def is_admin(update, context):
 # ================= COMMANDS =================
 
 COMMAND_TEXT = """
-🤖 CREATE VT BOT COMMANDS
+🤖 CREATE VT BOT hi
 
-👤 USER COMMANDS
-
-/start - Start Bot
-/help - Help
-/commands - All Commands
-/command all - All Commands
-
-👑 ADMIN COMMANDS
-
-/status - Bot Status
-/users - Total Bot Users
-/members - Group Members Count
-/stats - Bot Statistics
-/setphoto - Set Welcome Photo
-/setchannel - Set Private Channel
-/broadcast - Message All Bot Users
-
-⚙️ AUTOMATIC FEATURES
-
-✅ Old Welcome Auto Delete
-✅ All Admin Channels Auto Accept
-✅ Personal Message After Approval
-"""
+/hi
 
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -206,8 +184,7 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     save_user(user)
 
     await update.message.reply_text(
-        "Welcome! Bot is running ✅\n\n"
-        "Commands ನೋಡಲು /commands ಒತ್ತಿ."
+        "Hi Welcome! Bot ✅\n\n"
     )
 
 
@@ -331,11 +308,11 @@ async def new_member(update: Update, context: ContextTypes.DEFAULT_TYPE):
     keyboard = InlineKeyboardMarkup([
         [
             InlineKeyboardButton(
-                "📤 Share",
+                "📤 Share Maximum 3",
                 url="https://t.me/share/url?url=" + quote(GROUP_LINK)
             ),
             InlineKeyboardButton(
-                "🔓 Open",
+                "🔓 Open🔵",
                 callback_data="open_group"
             )
         ]
@@ -406,7 +383,7 @@ async def join_request(update: Update, context: ContextTypes.DEFAULT_TYPE):
     keyboard = InlineKeyboardMarkup([
         [
             InlineKeyboardButton(
-                "🔓 FINAL ONE",
+                "🔵First Link Next Button Click🔵🔓",
                 url=FINAL_BUTTON_LINK
             )
         ]
@@ -416,21 +393,17 @@ async def join_request(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     vip_message = (
         f"🎉 Hello {first_name}! 👋\n\n"
-        "━━━━━━━━━━━━━━━━━━\n"
-        "🌟 WELCOME TO OUR CHANNEL FAMILY 🌟\n"
-        "━━━━━━━━━━━━━━━━━━\n\n"
-        "🔐 STEP 1 — JOIN CHANNELS\n\n"
+        " WELCOME TO OUR CHANNEL FAMILY 🌟\n"
+        "🔵━━━━━━━━━━━━━━━━━━━━🔵\n\n"
+        "Join Two Channel Link And Next Click Button\n\n"
+        "ಎರಡು ಚಾನೆಲ್ ಗೆ ಫಸ್ಟ್ ಜಾಯಿನ್ ಆಗಿ ಆಮೇಲೆ ಬಟನ್ ಕ್ಲಿಕ್ ಮಾಡಿ\n\n"
         "📢 CHANNEL 1\n"
+        f"{CHANNEL_1_LINK}\n"
         f"{CHANNEL_1_LINK}\n\n"
-        f"{CHANNEL_1_LINK}\n\n"
-        "━━━━━━━━━━━━━━━━━━\n\n"
         "📢 CHANNEL 2\n"
+        f"{CHANNEL_2_LINK}\n"
         f"{CHANNEL_2_LINK}\n\n"
-        f"{CHANNEL_2_LINK}\n\n"
-        "━━━━━━━━━━━━━━━━━━\n\n"
-        "❤️ ಎರಡೂ ಚಾನೆಲ್‌ಗಳಿಗೆ ಜಾಯಿನ್ ಆಗಿ.\n"
-        "ನಂತರ ಕೆಳಗಿನ FINAL ONE ಬಟನ್ ಕ್ಲಿಕ್ ಮಾಡಿ.\n\n"
-        "👇 FINAL STEP"
+        "🔵━━━━━━━━━━━━━━━━━━━━🔵\n\n"
     )
 
     try:
