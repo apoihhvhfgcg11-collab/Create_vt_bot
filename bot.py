@@ -178,6 +178,7 @@ COMMAND_TEXT = """
 
 /hi
 
+"""
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user = update.effective_user
