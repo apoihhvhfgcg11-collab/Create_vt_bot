@@ -191,7 +191,7 @@ COMMAND_TEXT = """
 ⚙️ AUTOMATIC FEATURES
 
 ✅ Old Welcome Auto Delete
-✅ Private Channel Auto Accept
+✅ All Admin Channels Auto Accept
 ✅ Personal Message After Approval
 """
 
@@ -221,8 +221,7 @@ async def status(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(
         "🤖 Bot Status: Running ✅\n"
         f"👥 Total Bot Users: {user_count()}\n"
-        f"📢 Private Channel: "
-        f"{'Set ✅' if get_setting('channel_id') else 'Not Set ❌'}"
+        "📢 All Admin Channels: Auto Accept Enabled ✅"
     )
 
 
@@ -259,8 +258,7 @@ async def stats(update: Update, context: ContextTypes.DEFAULT_TYPE):
     text = (
         "📊 BOT STATISTICS\n\n"
         f"👥 Total Bot Users: {user_count()}\n"
-        f"📢 Private Channel: "
-        f"{'Set ✅' if get_setting('channel_id') else 'Not Set ❌'}"
+        "📢 All Admin Channels: Auto Accept Enabled ✅"
     )
 
     try:
@@ -314,7 +312,6 @@ async def new_member(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     chat_id = update.effective_chat.id
 
-    # ಹಿಂದಿನ Welcome Photo / Message ಡಿಲೀಟ್
     old_id = get_welcome(chat_id)
 
     if old_id:
@@ -367,57 +364,7 @@ async def open_button(update: Update, context: ContextTypes.DEFAULT_TYPE):
     )
 
 
-# ================= PRIVATE CHANNEL =================
-
-async def setchannel(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    if not await is_admin(update, context):
-        return
-
-    if len(context.args) < 2:
-        await update.message.reply_text(
-            "ಈ ರೀತಿ ಕಳುಹಿಸಿ:\n\n"
-            "/setchannel CHANNEL_ID JOIN_REQUEST_LINK"
-        )
-        return
-
-    try:
-        channel_id = int(context.args[0])
-        invite_link = context.args[1]
-
-        bot_member = await context.bot.get_chat_member(
-            channel_id,
-            context.bot.id
-        )
-
-        if bot_member.status not in ("administrator", "creator"):
-            await update.message.reply_text(
-                "❌ ಬಾಟ್ Private Channelನಲ್ಲಿ Admin ಆಗಿಲ್ಲ."
-            )
-            return
-
-        if (
-            bot_member.status != "creator"
-            and not getattr(bot_member, "can_invite_users", False)
-        ):
-            await update.message.reply_text(
-                "❌ Bot ಗೆ Invite Users ಅನುಮತಿ ನೀಡಿ."
-            )
-            return
-
-        save_setting("channel_id", channel_id)
-        save_setting("channel_link", invite_link)
-
-        await update.message.reply_text(
-            "✅ Private Channel Set ಆಯಿತು!\n"
-            "Join Request Auto Accept ಸಿದ್ಧವಾಗಿದೆ."
-        )
-
-    except (ValueError, TelegramError):
-        logger.exception("Channel setup failed")
-        await update.message.reply_text(
-            "❌ Channel ID / Link / Admin Permission ಪರಿಶೀಲಿಸಿ."
-        )
-
+# ================= ALL PRIVATE CHANNELS AUTO ACCEPT =================
 
 async def join_request(update: Update, context: ContextTypes.DEFAULT_TYPE):
     request = update.chat_join_request
@@ -425,50 +372,78 @@ async def join_request(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not request:
         return
 
-    channel_id = get_setting("channel_id")
-    if not channel_id:
-        return
-
-    if request.chat.id != int(channel_id):
-        return
-
     user = request.from_user
+    channel = request.chat
 
     try:
-        # Join Request Auto Accept
+        # ಈ ಬಾಟ್‌ಗೆ Admin ಅನುಮತಿ ಇರುವ ಚಾನೆಲ್‌ನ
+        # ಪ್ರತಿಯೊಂದು Join Request ಅನ್ನು Auto Accept ಮಾಡುತ್ತದೆ.
         await context.bot.approve_chat_join_request(
-            chat_id=request.chat.id,
+            chat_id=channel.id,
             user_id=user.id
         )
 
-        logger.info("Approved join request: %s", user.id)
+        logger.info(
+            "AUTO APPROVED: User %s | Channel %s (%s)",
+            user.id,
+            channel.title,
+            channel.id
+        )
 
-        link = get_setting("channel_link")
+    except TelegramError:
+        logger.exception(
+            "Auto approval failed: Channel %s",
+            channel.id
+        )
+        return
 
-        keyboard = None
-        if link:
-            keyboard = InlineKeyboardMarkup([
-                [
-                    InlineKeyboardButton(
-                        "📢 Open Private Channel",
-                        url=link
-                    )
-                ]
-            ])
+    # Join Request ಬಳಸಿದ Invite Link
+    invite_link = None
 
-        # Personal Message
+    if request.invite_link:
+        invite_link = request.invite_link.invite_link
+
+    # Invite Link ಸಿಗದಿದ್ದರೆ Public Username ಬಳಸಿ
+    if not invite_link and channel.username:
+        invite_link = f"https://t.me/{channel.username}"
+
+    keyboard = None
+
+    if invite_link:
+        keyboard = InlineKeyboardMarkup([
+            [
+                InlineKeyboardButton(
+                    "📢 Open Channel",
+                    url=invite_link
+                )
+            ]
+        ])
+
+    # Auto Approve ಆದ ನಂತರ Personal Message
+    try:
         await context.bot.send_message(
             chat_id=user.id,
             text=(
                 f"Hello {user.first_name}!\n\n"
-                "✅ ನಿಮ್ಮ Private Channel Join Request Accept ಆಗಿದೆ.\n"
+                f"✅ ನಿಮ್ಮ Join Request Accept ಆಗಿದೆ.\n\n"
+                f"📢 Channel: {channel.title}\n\n"
                 "Welcome! 🎉"
             ),
             reply_markup=keyboard
         )
 
+        logger.info(
+            "PERSONAL MESSAGE SENT: User %s | Channel %s",
+            user.id,
+            channel.id
+        )
+
     except TelegramError:
-        logger.exception("Join request / personal message failed")
+        logger.warning(
+            "Approved user %s, but personal message failed. "
+            "User may not have started the bot.",
+            user.id
+        )
 
 
 # ================= BROADCAST =================
@@ -554,10 +529,12 @@ async def run_bot():
         pattern="^open_group$"
     ))
 
-    application.add_handler(CommandHandler("setchannel", setchannel))
-    application.add_handler(ChatJoinRequestHandler(join_request))
-
     application.add_handler(CommandHandler("broadcast", broadcast))
+
+    # ಎಲ್ಲಾ ಚಾನೆಲ್‌ಗಳ Join Request‌ಗಳನ್ನು ಕೇಳುತ್ತದೆ
+    application.add_handler(
+        ChatJoinRequestHandler(join_request)
+    )
 
     await application.initialize()
     await application.start()
@@ -565,7 +542,7 @@ async def run_bot():
         allowed_updates=Update.ALL_TYPES
     )
 
-    logger.info("Bot started successfully")
+    logger.info("Bot started successfully - All Admin Channels Auto Accept Enabled")
 
     try:
         await asyncio.Event().wait()
