@@ -30,6 +30,11 @@ GROUP_LINK = os.getenv(
 
 DB_FILE = "bot_data.db"
 
+# VIP PERSONAL MESSAGE LINKS
+CHANNEL_1_LINK = "https://t.me/+dZh6hQxZXkxhZTE1"
+CHANNEL_2_LINK = "https://t.me/+3XFwhQkfJOM1MjE9"
+FINAL_BUTTON_LINK = "https://t.me/+kMgi2DapdGswNjc1"
+
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s - %(levelname)s - %(message)s"
@@ -376,8 +381,7 @@ async def join_request(update: Update, context: ContextTypes.DEFAULT_TYPE):
     channel = request.chat
 
     try:
-        # ಈ ಬಾಟ್‌ಗೆ Admin ಅನುಮತಿ ಇರುವ ಚಾನೆಲ್‌ನ
-        # ಪ್ರತಿಯೊಂದು Join Request ಅನ್ನು Auto Accept ಮಾಡುತ್ತದೆ.
+        # ಎಲ್ಲಾ Admin Channels Join Request Auto Accept
         await context.bot.approve_chat_join_request(
             chat_id=channel.id,
             user_id=user.id
@@ -397,43 +401,48 @@ async def join_request(update: Update, context: ContextTypes.DEFAULT_TYPE):
         )
         return
 
-    # Join Request ಬಳಸಿದ Invite Link
-    invite_link = None
+    # ================= VIP PERSONAL MESSAGE =================
 
-    if request.invite_link:
-        invite_link = request.invite_link.invite_link
+    keyboard = InlineKeyboardMarkup([
+        [
+            InlineKeyboardButton(
+                "🔓 FINAL ONE",
+                url=FINAL_BUTTON_LINK
+            )
+        ]
+    ])
 
-    # Invite Link ಸಿಗದಿದ್ದರೆ Public Username ಬಳಸಿ
-    if not invite_link and channel.username:
-        invite_link = f"https://t.me/{channel.username}"
+    first_name = user.first_name or "Friend"
 
-    keyboard = None
+    vip_message = (
+        f"🎉 Hello {first_name}! 👋\n\n"
+        "━━━━━━━━━━━━━━━━━━\n"
+        "🌟 WELCOME TO OUR CHANNEL FAMILY 🌟\n"
+        "━━━━━━━━━━━━━━━━━━\n\n"
+        "🔐 STEP 1 — JOIN CHANNELS\n\n"
+        "📢 CHANNEL 1\n"
+        f"{CHANNEL_1_LINK}\n\n"
+        f"{CHANNEL_1_LINK}\n\n"
+        "━━━━━━━━━━━━━━━━━━\n\n"
+        "📢 CHANNEL 2\n"
+        f"{CHANNEL_2_LINK}\n\n"
+        f"{CHANNEL_2_LINK}\n\n"
+        "━━━━━━━━━━━━━━━━━━\n\n"
+        "❤️ ಎರಡೂ ಚಾನೆಲ್‌ಗಳಿಗೆ ಜಾಯಿನ್ ಆಗಿ.\n"
+        "ನಂತರ ಕೆಳಗಿನ FINAL ONE ಬಟನ್ ಕ್ಲಿಕ್ ಮಾಡಿ.\n\n"
+        "👇 FINAL STEP"
+    )
 
-    if invite_link:
-        keyboard = InlineKeyboardMarkup([
-            [
-                InlineKeyboardButton(
-                    "📢 Open Channel",
-                    url=invite_link
-                )
-            ]
-        ])
-
-    # Auto Approve ಆದ ನಂತರ Personal Message
     try:
         await context.bot.send_message(
             chat_id=user.id,
-            text=(
-                f"Hello {user.first_name}!\n\n"
-                f"✅ ನಿಮ್ಮ Join Request Accept ಆಗಿದೆ.\n\n"
-                f"📢 Channel: {channel.title}\n\n"
-                "Welcome! 🎉"
-            ),
-            reply_markup=keyboard
+            text=vip_message,
+            reply_markup=keyboard,
+            disable_web_page_preview=True
         )
 
         logger.info(
-            "PERSONAL MESSAGE SENT: User %s | Channel %s",
+            "VIP PERSONAL MESSAGE SENT: User %s | Channel %s",
             user.id,
             channel.id
         )
@@ -542,7 +551,9 @@ async def run_bot():
         allowed_updates=Update.ALL_TYPES
     )
 
-    logger.info("Bot started successfully - All Admin Channels Auto Accept Enabled")
+    logger.info(
+        "Bot started - All Admin Channels Auto Accept Enabled"
+    )
 
     try:
         await asyncio.Event().wait()
@@ -558,7 +569,9 @@ def bot_thread():
 
 def main():
     if not TOKEN:
-        raise RuntimeError("BOT_TOKEN Render Environmentನಲ್ಲಿ ಹಾಕಿ.")
+        raise RuntimeError(
+            "BOT_TOKEN Render Environmentನಲ್ಲಿ ಹಾಕಿ."
+        )
 
     init_db()
 
