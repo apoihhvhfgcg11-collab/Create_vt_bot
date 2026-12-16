@@ -42,6 +42,9 @@ SHARE_CHANNEL_LINK = "https://t.me/+N1Vh2XFTsf9hYmZl"
 VIP_DELETE_SECONDS = 24 * 60 * 60
 VIP_COOLDOWN_SECONDS = 24 * 60 * 60
 
+# Group unlock-success message will be deleted after one hour.
+GROUP_SUCCESS_DELETE_SECONDS = 60 * 60
+
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s - %(levelname)s - %(message)s"
@@ -127,6 +130,16 @@ def init_db():
         CREATE TABLE IF NOT EXISTS vip_user_limits (
             user_id INTEGER PRIMARY KEY,
             last_sent_at INTEGER NOT NULL
+        )
+    """)
+
+    # Group join-success messages are deleted after one hour.
+    cur.execute("""
+        CREATE TABLE IF NOT EXISTS group_success_messages (
+            chat_id INTEGER,
+            message_id INTEGER,
+            delete_at INTEGER,
+            PRIMARY KEY (chat_id, message_id)
         )
     """)
 
@@ -317,14 +330,61 @@ def remove_vip_message(chat_id, message_id):
     con.close()
 
 
+# ================= GROUP SUCCESS MESSAGE DELETE =================
+
+def save_group_success_message(chat_id, message_id):
+    delete_at = int(time.time()) + GROUP_SUCCESS_DELETE_SECONDS
+
+    con = db()
+    con.execute(
+        """
+        INSERT OR REPLACE INTO group_success_messages
+        (chat_id, message_id, delete_at)
+        VALUES (?, ?, ?)
+        """,
+        (chat_id, message_id, delete_at)
+    )
+    con.commit()
+    con.close()
+
+
+def get_due_group_success_messages():
+    con = db()
+    rows = con.execute(
+        """
+        SELECT chat_id, message_id
+        FROM group_success_messages
+        WHERE delete_at <= ?
+        """,
+        (int(time.time()),)
+    ).fetchall()
+    con.close()
+
+    return rows
+
+
+def remove_group_success_message(chat_id, message_id):
+    con = db()
+    con.execute(
+        """
+        DELETE FROM group_success_messages
+        WHERE chat_id=? AND message_id=?
+        """,
+        (chat_id, message_id)
+    )
+    con.commit()
+    con.close()
+
+
 async def vip_delete_worker(application):
-    logger.info("VIP DELETE WORKER STARTED")
+    logger.info("MESSAGE DELETE WORKER STARTED")
 
     while True:
         try:
-            due_messages = get_due_vip_messages()
+            # Existing private VIP messages: delete after 24 hours.
+            due_vip_messages = get_due_vip_messages()
 
-            for chat_id, message_id in due_messages:
+            for chat_id, message_id in due_vip_messages:
                 try:
                     await application.bot.delete_message(
                         chat_id=chat_id,
@@ -332,7 +392,7 @@ async def vip_delete_worker(application):
                     )
 
                     logger.info(
-                        "VIP MESSAGE DELETED: User %s | Message %s",
+                        "VIP PERSONAL MESSAGE DELETED: Chat %s | Message %s",
                         chat_id,
                         message_id
                     )
@@ -344,7 +404,37 @@ async def vip_delete_worker(application):
 
                 except TelegramError:
                     logger.exception(
-                        "VIP DELETE FAILED - WILL RETRY: User %s | Message %s",
+                        "VIP DELETE FAILED - WILL RETRY: Chat %s | Message %s",
+                        chat_id,
+                        message_id
+                    )
+
+            # New group join-success messages: delete after one hour.
+            due_success_messages = get_due_group_success_messages()
+
+            for chat_id, message_id in due_success_messages:
+                try:
+                    await application.bot.delete_message(
+                        chat_id=chat_id,
+                        message_id=message_id
+                    )
+
+                    logger.info(
+                        "GROUP SUCCESS MESSAGE DELETED AFTER ONE HOUR: "
+                        "Chat %s | Message %s",
+                        chat_id,
+                        message_id
+                    )
+
+                    remove_group_success_message(chat_id, message_id)
+
+                except asyncio.CancelledError:
+                    raise
+
+                except TelegramError:
+                    logger.exception(
+                        "GROUP SUCCESS DELETE FAILED - WILL RETRY: "
+                        "Chat %s | Message %s",
                         chat_id,
                         message_id
                     )
@@ -353,7 +443,7 @@ async def vip_delete_worker(application):
             raise
 
         except Exception:
-            logger.exception("VIP DELETE WORKER ERROR")
+            logger.exception("MESSAGE DELETE WORKER ERROR")
 
         await asyncio.sleep(30)
 
@@ -557,7 +647,7 @@ async def photo_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     )
 
 
-# ================= NEW MEMBER WELCOME =================
+# ================= NEW MEMBER WELCOME + SUCCESS MESSAGE =================
 
 async def new_member(update: Update, context: ContextTypes.DEFAULT_TYPE):
     message = update.message
@@ -567,6 +657,14 @@ async def new_member(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     chat_id = update.effective_chat.id
 
+    # This update is received only after Telegram reports that the user
+    # has actually joined the group (not merely after pressing the button).
+    joined_users = [
+        member for member in message.new_chat_members
+        if not member.is_bot
+    ]
+
+    # Keep the existing welcome-photo behavior unchanged.
     old_id = get_welcome(chat_id)
 
     if old_id:
@@ -675,6 +773,46 @@ async def new_member(update: Update, context: ContextTypes.DEFAULT_TYPE):
         )
 
     save_welcome(chat_id, sent.message_id)
+
+    # ================= JOIN SUCCESS MESSAGE =================
+
+    # Send one separate success message for each real group member.
+    # It is automatically deleted one hour after it is sent.
+    for joined_user in joined_users:
+        first_name = joined_user.first_name or "User"
+        full_name = " ".join(
+            part for part in [
+                joined_user.first_name,
+                joined_user.last_name
+            ] if part
+        ).strip() or "User"
+
+        try:
+            success_message = await context.bot.send_message(
+                chat_id=chat_id,
+                text=f"🎉 {full_name} Successfully Unlocked the group ✅"
+            )
+
+            save_group_success_message(
+                chat_id,
+                success_message.message_id
+            )
+
+            logger.info(
+                "GROUP JOIN SUCCESS MESSAGE SENT: User %s (%s) | "
+                "Chat %s | Auto-delete after one hour",
+                full_name,
+                joined_user.id,
+                chat_id
+            )
+
+        except TelegramError:
+            logger.exception(
+                "FAILED TO SEND GROUP JOIN SUCCESS MESSAGE: "
+                "User %s | Chat %s",
+                joined_user.id,
+                chat_id
+            )
 
 
 async def open_button(update: Update, context: ContextTypes.DEFAULT_TYPE):
