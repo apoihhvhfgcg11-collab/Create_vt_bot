@@ -266,15 +266,19 @@ async def vip_delete_worker(application):
                         message_id
                     )
 
+                    # Remove record only after successful deletion
+                    remove_vip_message(chat_id, message_id)
+
+                except asyncio.CancelledError:
+                    raise
+
                 except TelegramError:
-                    logger.warning(
-                        "VIP MESSAGE DELETION FAILED: User %s | Message %s",
+                    # Keep record and retry after 30 seconds
+                    logger.exception(
+                        "VIP DELETE FAILED - WILL RETRY: User %s | Message %s",
                         chat_id,
                         message_id
                     )
-
-                finally:
-                    remove_vip_message(chat_id, message_id)
 
         except asyncio.CancelledError:
             raise
