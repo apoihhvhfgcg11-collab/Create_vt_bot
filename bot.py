@@ -252,11 +252,9 @@ async def is_admin(update, context):
     if not user:
         return False
 
-    # ಖಾಯಂ Admin ID - Private Chat ಮತ್ತು Group ಎರಡರಲ್ಲೂ
     if user.id in ADMIN_USER_IDS:
         return True
 
-    # ಬೇರೆ Group Admin ಪರಿಶೀಲನೆ
     if chat and chat.type in ("group", "supergroup"):
         try:
             member = await context.bot.get_chat_member(
@@ -450,14 +448,50 @@ async def new_member(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     photo_id = get_setting("photo_id")
 
+    logger.info(
+        "WELCOME PHOTO CHECK: Photo ID Found = %s",
+        bool(photo_id)
+    )
+
+    sent = None
+
+    # ================= PHOTO RETRY =================
+
     if photo_id:
-        sent = await context.bot.send_photo(
-            chat_id=chat_id,
-            photo=photo_id,
-            caption=text,
-            reply_markup=keyboard
+        for attempt in range(1, 3):
+            try:
+                sent = await context.bot.send_photo(
+                    chat_id=chat_id,
+                    photo=photo_id,
+                    caption=text,
+                    reply_markup=keyboard
+                )
+
+                logger.info(
+                    "WELCOME PHOTO SENT SUCCESSFULLY: Chat %s",
+                    chat_id
+                )
+
+                break
+
+            except TelegramError:
+                logger.exception(
+                    "WELCOME PHOTO FAILED: Chat %s | Attempt %s",
+                    chat_id,
+                    attempt
+                )
+
+                if attempt < 2:
+                    await asyncio.sleep(2)
+
+    # ================= TEXT FALLBACK =================
+
+    if sent is None:
+        logger.warning(
+            "WELCOME TEXT FALLBACK: Photo unavailable | Chat %s",
+            chat_id
         )
-    else:
+
         sent = await context.bot.send_message(
             chat_id=chat_id,
             text=text,
