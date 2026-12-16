@@ -42,7 +42,7 @@ SHARE_CHANNEL_LINK = "https://t.me/+N1Vh2XFTsf9hYmZl"
 VIP_DELETE_SECONDS = 24 * 60 * 60
 VIP_COOLDOWN_SECONDS = 24 * 60 * 60
 
-# Group unlock-success message will be deleted after one hour.
+# Group unlock-success message will be deleted after 24 hours.
 GROUP_SUCCESS_DELETE_SECONDS = 24 * 60 * 60
 
 logging.basicConfig(
@@ -133,7 +133,7 @@ def init_db():
         )
     """)
 
-    # Group join-success messages are deleted after one hour.
+    # Group join-success messages are deleted after 24 hours.
     cur.execute("""
         CREATE TABLE IF NOT EXISTS group_success_messages (
             chat_id INTEGER,
@@ -409,7 +409,7 @@ async def vip_delete_worker(application):
                         message_id
                     )
 
-            # New group join-success messages: delete after one hour.
+            # New group join-success messages: delete after 24 hours.
             due_success_messages = get_due_group_success_messages()
 
             for chat_id, message_id in due_success_messages:
@@ -420,7 +420,7 @@ async def vip_delete_worker(application):
                     )
 
                     logger.info(
-                        "GROUP SUCCESS MESSAGE DELETED AFTER ONE HOUR: "
+                        "GROUP SUCCESS MESSAGE DELETED AFTER 24 HOURS: "
                         "Chat %s | Message %s",
                         chat_id,
                         message_id
@@ -679,45 +679,6 @@ async def new_member(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 "Old welcome could not be deleted."
             )
 
-    # ================= JOIN SUCCESS MESSAGE FIRST =================
-
-    # Send the success message immediately after the actual join event.
-    # The welcome photo and buttons are sent immediately after this block.
-    for joined_user in joined_users:
-        full_name = " ".join(
-            part for part in [
-                joined_user.first_name,
-                joined_user.last_name
-            ] if part
-        ).strip() or "User"
-
-        try:
-            success_message = await context.bot.send_message(
-                chat_id=chat_id,
-                text=f"🎉 {full_name} Successfully Unlocked the group ✅"
-            )
-
-            save_group_success_message(
-                chat_id,
-                success_message.message_id
-            )
-
-            logger.info(
-                "GROUP JOIN SUCCESS MESSAGE SENT FIRST: User %s (%s) | "
-                "Chat %s | Auto-delete after one hour",
-                full_name,
-                joined_user.id,
-                chat_id
-            )
-
-        except TelegramError:
-            logger.exception(
-                "FAILED TO SEND GROUP JOIN SUCCESS MESSAGE: "
-                "User %s | Chat %s",
-                joined_user.id,
-                chat_id
-            )
-
     # ================= SHARE LINKS =================
 
     share_text = (
@@ -812,6 +773,45 @@ async def new_member(update: Update, context: ContextTypes.DEFAULT_TYPE):
         )
 
     save_welcome(chat_id, sent.message_id)
+
+    # ================= JOIN SUCCESS MESSAGE AFTER WELCOME BUTTON =================
+
+    # Send the success message immediately after the welcome photo and buttons.
+    for joined_user in joined_users:
+        full_name = " ".join(
+            part for part in [
+                joined_user.first_name,
+                joined_user.last_name
+            ] if part
+        ).strip() or "User"
+
+        try:
+            success_message = await context.bot.send_message(
+                chat_id=chat_id,
+                text=f"🎉 {full_name} Successfully Unlocked the group ✅"
+            )
+
+            save_group_success_message(
+                chat_id,
+                success_message.message_id
+            )
+
+            logger.info(
+                "GROUP JOIN SUCCESS MESSAGE SENT AFTER WELCOME BUTTON: User %s (%s) | "
+                "Chat %s | Auto-delete after 24 hours",
+                full_name,
+                joined_user.id,
+                chat_id
+            )
+
+        except TelegramError:
+            logger.exception(
+                "FAILED TO SEND GROUP JOIN SUCCESS MESSAGE: "
+                "User %s | Chat %s",
+                joined_user.id,
+                chat_id
+            )
+
 
 
 async def open_button(update: Update, context: ContextTypes.DEFAULT_TYPE):
