@@ -45,6 +45,7 @@ logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s - %(levelname)s - %(message)s"
 )
+
 logger = logging.getLogger(__name__)
 
 web = Flask(__name__)
@@ -58,7 +59,7 @@ def home():
 # ================= DATABASE =================
 
 def db():
-    return sqlite3.connect(DB_FILE)
+    return sqlite3.connect(DB_FILE, timeout=30)
 
 
 def init_db():
@@ -215,32 +216,52 @@ def remove_vip_message(chat_id, message_id):
 
 async def vip_delete_worker(application):
     while True:
-        due_messages = get_due_vip_messages()
+        try:
+            due_messages = get_due_vip_messages()
 
-        for chat_id, message_id in due_messages:
-            try:
-                await application.bot.delete_message(
-                    chat_id=chat_id,
-                    message_id=message_id
-                )
+            for chat_id, message_id in due_messages:
+                try:
+                    await application.bot.delete_message(
+                        chat_id=chat_id,
+                        message_id=message_id
+                    )
 
-                logger.info(
-                    "VIP MESSAGE DELETED: User %s | Message %s",
-                    chat_id,
-                    message_id
-                )
+                    logger.info(
+                        "VIP MESSAGE DELETED: User %s | Message %s",
+                        chat_id,
+                        message_id
+                    )
 
-            except TelegramError:
-                logger.warning(
-                    "VIP message deletion failed: User %s | Message %s",
-                    chat_id,
-                    message_id
-                )
+                except TelegramError:
+                    logger.warning(
+                        "VIP message deletion failed: User %s | Message %s",
+                        chat_id,
+                        message_id
+                    )
 
-            finally:
-                remove_vip_message(chat_id, message_id)
+                finally:
+                    remove_vip_message(chat_id, message_id)
+
+        except Exception:
+            logger.exception("VIP DELETE WORKER ERROR")
 
         await asyncio.sleep(30)
+
+
+# ================= ERROR HANDLER =================
+
+async def error_handler(update, context):
+    error = context.error
+
+    logger.error(
+        "TELEGRAM HANDLER ERROR: %s",
+        error,
+        exc_info=(
+            type(error),
+            error,
+            error.__traceback__
+        ) if error else None
+    )
 
 
 # ================= ADMIN CHECK =================
@@ -280,6 +301,11 @@ COMMAND_TEXT = """
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user = update.effective_user
     save_user(user)
+
+    logger.info(
+        "START COMMAND RECEIVED: User %s",
+        user.id if user else "Unknown"
+    )
 
     await update.message.reply_text(
         "Hi Welcome! Bot ✅\n\n"
@@ -650,10 +676,12 @@ async def broadcast(update: Update, context: ContextTypes.DEFAULT_TYPE):
     )
 
 
-# ================= MAIN =================
+# ================= MAIN BOT =================
 
 async def run_bot():
     application = ApplicationBuilder().token(TOKEN).build()
+
+    application.add_error_handler(error_handler)
 
     application.add_handler(CommandHandler("start", start))
     application.add_handler(CommandHandler("commands", commands))
@@ -684,38 +712,91 @@ async def run_bot():
         ChatJoinRequestHandler(join_request)
     )
 
-    await application.initialize()
-    await application.start()
-    await application.updater.start_polling(
-        allowed_updates=Update.ALL_TYPES
-    )
-
-    delete_task = asyncio.create_task(
-        vip_delete_worker(application)
-    )
-
-    logger.info(
-        "Bot started - All Admin Channels Auto Accept Enabled"
-    )
+    initialized = False
+    started = False
+    polling_started = False
+    delete_task = None
 
     try:
+        await application.initialize()
+        initialized = True
+
+        await application.start()
+        started = True
+
+        await application.updater.start_polling(
+            allowed_updates=Update.ALL_TYPES
+        )
+        polling_started = True
+
+        delete_task = asyncio.create_task(
+            vip_delete_worker(application)
+        )
+
+        logger.info(
+            "BOT STARTED SUCCESSFULLY - All Admin Channels Auto Accept Enabled"
+        )
+
         await asyncio.Event().wait()
+
     finally:
-        delete_task.cancel()
+        logger.warning("BOT SHUTDOWN STARTED")
 
-        try:
-            await delete_task
-        except asyncio.CancelledError:
-            pass
+        if delete_task:
+            delete_task.cancel()
 
-        await application.updater.stop()
-        await application.stop()
-        await application.shutdown()
+            try:
+                await delete_task
+            except asyncio.CancelledError:
+                pass
 
+        if polling_started:
+            try:
+                await application.updater.stop()
+            except Exception:
+                logger.exception("UPDATER STOP ERROR")
+
+        if started:
+            try:
+                await application.stop()
+            except Exception:
+                logger.exception("APPLICATION STOP ERROR")
+
+        if initialized:
+            try:
+                await application.shutdown()
+            except Exception:
+                logger.exception("APPLICATION SHUTDOWN ERROR")
+
+        logger.warning("BOT SHUTDOWN COMPLETED")
+
+
+# ================= AUTO RESTART SYSTEM =================
 
 def bot_thread():
-    asyncio.run(run_bot())
+    while True:
+        try:
+            logger.info("STARTING TELEGRAM BOT...")
 
+            asyncio.run(run_bot())
+
+            logger.error(
+                "BOT STOPPED UNEXPECTEDLY. RESTARTING IN 10 SECONDS..."
+            )
+
+        except KeyboardInterrupt:
+            logger.warning("BOT THREAD STOPPED BY KEYBOARD INTERRUPT")
+            break
+
+        except Exception:
+            logger.exception(
+                "BOT CRASHED. AUTOMATIC RESTART IN 10 SECONDS..."
+            )
+
+        time.sleep(10)
+
+
+# ================= MAIN =================
 
 def main():
     if not TOKEN:
@@ -727,15 +808,18 @@ def main():
 
     thread = threading.Thread(
         target=bot_thread,
-        daemon=True
+        daemon=True,
+        name="telegram-bot-thread"
     )
+
     thread.start()
 
     port = int(os.getenv("PORT", "10000"))
 
     web.run(
         host="0.0.0.0",
-        port=port
+        port=port,
+        threaded=True
     )
 
 
