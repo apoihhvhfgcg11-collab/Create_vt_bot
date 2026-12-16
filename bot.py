@@ -50,20 +50,45 @@ logger = logging.getLogger(__name__)
 
 web = Flask(__name__)
 
+VIP_TASK = None
+
+
+# ================= WEB SERVER =================
 
 @web.route("/")
 def home():
     return "Create VT Bot is Running ✅"
 
 
+@web.route("/health")
+def health():
+    return "OK", 200
+
+
+def start_web_server():
+    port = int(os.getenv("PORT", "10000"))
+
+    web.run(
+        host="0.0.0.0",
+        port=port,
+        threaded=True,
+        use_reloader=False
+    )
+
+
 # ================= DATABASE =================
 
 def db():
-    return sqlite3.connect(DB_FILE, timeout=30)
+    con = sqlite3.connect(DB_FILE, timeout=30)
+    con.execute("PRAGMA busy_timeout=30000")
+    return con
 
 
 def init_db():
     con = db()
+
+    con.execute("PRAGMA journal_mode=WAL")
+
     cur = con.cursor()
 
     cur.execute("""
@@ -117,6 +142,7 @@ def get_setting(name):
         (name,)
     ).fetchone()
     con.close()
+
     return row[0] if row else None
 
 
@@ -135,8 +161,11 @@ def save_user(user):
 
 def get_user_ids():
     con = db()
-    rows = con.execute("SELECT user_id FROM users").fetchall()
+    rows = con.execute(
+        "SELECT user_id FROM users"
+    ).fetchall()
     con.close()
+
     return [row[0] for row in rows]
 
 
@@ -146,6 +175,7 @@ def user_count():
         "SELECT COUNT(*) FROM users"
     ).fetchone()[0]
     con.close()
+
     return count
 
 
@@ -166,6 +196,7 @@ def get_welcome(chat_id):
         (chat_id,)
     ).fetchone()
     con.close()
+
     return row[0] if row else None
 
 
@@ -198,6 +229,7 @@ def get_due_vip_messages():
         (int(time.time()),)
     ).fetchall()
     con.close()
+
     return rows
 
 
@@ -215,6 +247,8 @@ def remove_vip_message(chat_id, message_id):
 
 
 async def vip_delete_worker(application):
+    logger.info("VIP DELETE WORKER STARTED")
+
     while True:
         try:
             due_messages = get_due_vip_messages()
@@ -234,7 +268,7 @@ async def vip_delete_worker(application):
 
                 except TelegramError:
                     logger.warning(
-                        "VIP message deletion failed: User %s | Message %s",
+                        "VIP MESSAGE DELETION FAILED: User %s | Message %s",
                         chat_id,
                         message_id
                     )
@@ -242,10 +276,41 @@ async def vip_delete_worker(application):
                 finally:
                     remove_vip_message(chat_id, message_id)
 
+        except asyncio.CancelledError:
+            raise
+
         except Exception:
             logger.exception("VIP DELETE WORKER ERROR")
 
         await asyncio.sleep(30)
+
+
+# ================= WORKER LIFECYCLE =================
+
+async def post_init(application):
+    global VIP_TASK
+
+    VIP_TASK = asyncio.create_task(
+        vip_delete_worker(application)
+    )
+
+    logger.info("BOT INITIALIZED SUCCESSFULLY")
+
+
+async def post_stop(application):
+    global VIP_TASK
+
+    if VIP_TASK:
+        VIP_TASK.cancel()
+
+        try:
+            await VIP_TASK
+        except asyncio.CancelledError:
+            pass
+
+        VIP_TASK = None
+
+    logger.info("BOT STOPPED CLEANLY")
 
 
 # ================= ERROR HANDLER =================
@@ -281,7 +346,9 @@ async def is_admin(update, context):
             member = await context.bot.get_chat_member(
                 chat.id, user.id
             )
+
             return member.status in ("administrator", "creator")
+
         except TelegramError:
             return False
 
@@ -348,9 +415,11 @@ async def members(update: Update, context: ContextTypes.DEFAULT_TYPE):
         count = await context.bot.get_chat_member_count(
             update.effective_chat.id
         )
+
         await update.message.reply_text(
             f"👥 Group Members: {count}"
         )
+
     except TelegramError:
         await update.message.reply_text(
             "❌ Members count ಪಡೆಯಲು ಆಗಲಿಲ್ಲ."
@@ -371,7 +440,9 @@ async def stats(update: Update, context: ContextTypes.DEFAULT_TYPE):
         count = await context.bot.get_chat_member_count(
             update.effective_chat.id
         )
+
         text += f"\n👨‍👩‍👧‍👦 Group Members: {count}"
+
     except TelegramError:
         pass
 
@@ -405,9 +476,12 @@ async def photo_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
 
     photo_id = message.photo[-1].file_id
+
     save_setting("photo_id", photo_id)
 
-    await message.reply_text("✅ Welcome Photo ಸೆಟ್ ಆಯಿತು!")
+    await message.reply_text(
+        "✅ Welcome Photo ಸೆಟ್ ಆಯಿತು!"
+    )
 
 
 # ================= NEW MEMBER WELCOME =================
@@ -428,8 +502,11 @@ async def new_member(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 chat_id=chat_id,
                 message_id=old_id
             )
+
         except TelegramError:
-            logger.warning("Old welcome could not be deleted.")
+            logger.warning(
+                "Old welcome could not be deleted."
+            )
 
     # ================= SHARE LINKS =================
 
@@ -661,6 +738,7 @@ async def broadcast(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 chat_id=user_id,
                 text=message_text
             )
+
             sent_count += 1
 
         except TelegramError:
@@ -678,12 +756,37 @@ async def broadcast(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 # ================= MAIN BOT =================
 
-async def run_bot():
-    application = ApplicationBuilder().token(TOKEN).build()
+def main():
+    if not TOKEN:
+        raise RuntimeError(
+            "BOT_TOKEN Render Environmentನಲ್ಲಿ ಹಾಕಿ."
+        )
+
+    init_db()
+
+    # Flask web server runs separately.
+    web_thread = threading.Thread(
+        target=start_web_server,
+        daemon=True,
+        name="flask-web-thread"
+    )
+
+    web_thread.start()
+
+    # Telegram Bot runs in the main thread.
+    application = (
+        ApplicationBuilder()
+        .token(TOKEN)
+        .post_init(post_init)
+        .post_stop(post_stop)
+        .build()
+    )
 
     application.add_error_handler(error_handler)
 
     application.add_handler(CommandHandler("start", start))
+    application.add_handler(CommandHandler("hi", start))
+
     application.add_handler(CommandHandler("commands", commands))
     application.add_handler(CommandHandler("command", commands))
     application.add_handler(CommandHandler("help", help_command))
@@ -694,132 +797,42 @@ async def run_bot():
     application.add_handler(CommandHandler("stats", stats))
 
     application.add_handler(CommandHandler("setphoto", setphoto_command))
-    application.add_handler(MessageHandler(filters.PHOTO, photo_handler))
 
-    application.add_handler(MessageHandler(
-        filters.StatusUpdate.NEW_CHAT_MEMBERS,
-        new_member
-    ))
+    application.add_handler(
+        MessageHandler(filters.PHOTO, photo_handler)
+    )
 
-    application.add_handler(CallbackQueryHandler(
-        open_button,
-        pattern="^open_group$"
-    ))
+    application.add_handler(
+        MessageHandler(
+            filters.StatusUpdate.NEW_CHAT_MEMBERS,
+            new_member
+        )
+    )
 
-    application.add_handler(CommandHandler("broadcast", broadcast))
+    application.add_handler(
+        CallbackQueryHandler(
+            open_button,
+            pattern="^open_group$"
+        )
+    )
+
+    application.add_handler(
+        CommandHandler("broadcast", broadcast)
+    )
 
     application.add_handler(
         ChatJoinRequestHandler(join_request)
     )
 
-    initialized = False
-    started = False
-    polling_started = False
-    delete_task = None
+    logger.info("STARTING TELEGRAM BOT...")
 
-    try:
-        await application.initialize()
-        initialized = True
-
-        await application.start()
-        started = True
-
-        await application.updater.start_polling(
-            allowed_updates=Update.ALL_TYPES
-        )
-        polling_started = True
-
-        delete_task = asyncio.create_task(
-            vip_delete_worker(application)
-        )
-
-        logger.info(
-            "BOT STARTED SUCCESSFULLY - All Admin Channels Auto Accept Enabled"
-        )
-
-        await asyncio.Event().wait()
-
-    finally:
-        logger.warning("BOT SHUTDOWN STARTED")
-
-        if delete_task:
-            delete_task.cancel()
-
-            try:
-                await delete_task
-            except asyncio.CancelledError:
-                pass
-
-        if polling_started:
-            try:
-                await application.updater.stop()
-            except Exception:
-                logger.exception("UPDATER STOP ERROR")
-
-        if started:
-            try:
-                await application.stop()
-            except Exception:
-                logger.exception("APPLICATION STOP ERROR")
-
-        if initialized:
-            try:
-                await application.shutdown()
-            except Exception:
-                logger.exception("APPLICATION SHUTDOWN ERROR")
-
-        logger.warning("BOT SHUTDOWN COMPLETED")
-
-
-# ================= AUTO RESTART SYSTEM =================
-
-def bot_thread():
-    while True:
-        try:
-            logger.info("STARTING TELEGRAM BOT...")
-
-            asyncio.run(run_bot())
-
-            logger.error(
-                "BOT STOPPED UNEXPECTEDLY. RESTARTING IN 10 SECONDS..."
-            )
-
-        except KeyboardInterrupt:
-            logger.warning("BOT THREAD STOPPED BY KEYBOARD INTERRUPT")
-            break
-
-        except Exception:
-            logger.exception(
-                "BOT CRASHED. AUTOMATIC RESTART IN 10 SECONDS..."
-            )
-
-        time.sleep(10)
-
-
-# ================= MAIN =================
-
-def main():
-    if not TOKEN:
-        raise RuntimeError(
-            "BOT_TOKEN Render Environmentನಲ್ಲಿ ಹಾಕಿ."
-        )
-
-    init_db()
-
-    thread = threading.Thread(
-        target=bot_thread,
-        daemon=True,
-        name="telegram-bot-thread"
-    )
-
-    thread.start()
-
-    port = int(os.getenv("PORT", "10000"))
-
-    web.run(
-        host="0.0.0.0",
-        port=port,
-        threaded=True
+    application.run_polling(
+        allowed_updates=Update.ALL_TYPES,
+        drop_pending_updates=False,
+        poll_interval=1.0,
+        timeout=30,
+        bootstrap_retries=-1,
+        close_loop=True
     )
 
 
