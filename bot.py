@@ -40,6 +40,7 @@ FINAL_BUTTON_LINK = "https://t.me/+kMgi2DapdGswNjc1"
 SHARE_CHANNEL_LINK = "https://t.me/+N1Vh2XFTsf9hYmZl"
 
 VIP_DELETE_SECONDS = 24 * 60 * 60
+VIP_COOLDOWN_SECONDS = 24 * 60 * 60
 
 logging.basicConfig(
     level=logging.INFO,
@@ -118,6 +119,14 @@ def init_db():
             message_id INTEGER,
             delete_at INTEGER,
             PRIMARY KEY (chat_id, message_id)
+        )
+    """)
+
+    # One VIP message per user in every 24-hour period
+    cur.execute("""
+        CREATE TABLE IF NOT EXISTS vip_user_limits (
+            user_id INTEGER PRIMARY KEY,
+            last_sent_at INTEGER NOT NULL
         )
     """)
 
@@ -200,6 +209,68 @@ def get_welcome(chat_id):
     return row[0] if row else None
 
 
+# ================= VIP 24 HOUR LIMIT =================
+
+def claim_vip_slot(user_id):
+    """
+    One VIP message per user in 24 hours.
+    Returns timestamp if allowed, otherwise None.
+    """
+    now = int(time.time())
+
+    con = db()
+
+    try:
+        con.execute("BEGIN IMMEDIATE")
+
+        row = con.execute(
+            "SELECT last_sent_at FROM vip_user_limits WHERE user_id=?",
+            (user_id,)
+        ).fetchone()
+
+        if row and now - row[0] < VIP_COOLDOWN_SECONDS:
+            con.commit()
+            return None
+
+        con.execute(
+            """
+            INSERT OR REPLACE INTO vip_user_limits
+            (user_id, last_sent_at)
+            VALUES (?, ?)
+            """,
+            (user_id, now)
+        )
+
+        con.commit()
+        return now
+
+    except Exception:
+        con.rollback()
+        logger.exception("VIP LIMIT DATABASE ERROR")
+        raise
+
+    finally:
+        con.close()
+
+
+def release_vip_slot(user_id, claim_time):
+    """
+    If sending the VIP message fails, allow the user to try again.
+    """
+    con = db()
+
+    con.execute(
+        """
+        DELETE FROM vip_user_limits
+        WHERE user_id=? AND last_sent_at=?
+        """,
+        (user_id, claim_time)
+    )
+
+    con.commit()
+    con.close()
+
+
 # ================= VIP MESSAGE DELETE =================
 
 def save_vip_message(chat_id, message_id):
@@ -266,14 +337,12 @@ async def vip_delete_worker(application):
                         message_id
                     )
 
-                    # Remove record only after successful deletion
                     remove_vip_message(chat_id, message_id)
 
                 except asyncio.CancelledError:
                     raise
 
                 except TelegramError:
-                    # Keep record and retry after 30 seconds
                     logger.exception(
                         "VIP DELETE FAILED - WILL RETRY: User %s | Message %s",
                         chat_id,
@@ -646,6 +715,18 @@ async def join_request(update: Update, context: ContextTypes.DEFAULT_TYPE):
         )
         return
 
+    # ================= VIP 24 HOUR CHECK =================
+
+    claim_time = claim_vip_slot(user.id)
+
+    if claim_time is None:
+        logger.info(
+            "VIP MESSAGE SKIPPED: User %s already received VIP message "
+            "within the last 24 hours.",
+            user.id
+        )
+        return
+
     # ================= VIP PERSONAL MESSAGE =================
 
     keyboard = InlineKeyboardMarkup([
@@ -689,15 +770,18 @@ async def join_request(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
         logger.info(
             "VIP PERSONAL MESSAGE SENT: User %s | Channel %s | "
-            "Will delete after 24 hours",
+            "One message per 24 hours | Delete after 24 hours",
             user.id,
             channel.id
         )
 
     except TelegramError:
+        # If Telegram cannot send the message, release the limit.
+        release_vip_slot(user.id, claim_time)
+
         logger.warning(
             "Approved user %s, but personal message failed. "
-            "User may not have started the bot.",
+            "VIP limit released. User may need to start the bot.",
             user.id
         )
 
