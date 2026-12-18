@@ -698,17 +698,19 @@ async def new_member(update: Update, context: ContextTypes.DEFAULT_TYPE):
     # ================= BUTTONS =================
 
     keyboard = InlineKeyboardMarkup([
-        [
-            InlineKeyboardButton(
-                "📤 Share 2/3",
-                url=share_url
-            ),
-            InlineKeyboardButton(
-                "🔵Open🔒",
-                callback_data="open_group"
-            )
-        ]
-    ])
+    [
+        InlineKeyboardButton(
+            "📤 Share 2/3",
+            url=share_url
+        )
+    ],
+    [
+        InlineKeyboardButton(
+            "🔵Open🔒",
+            callback_data="open_group"
+        )
+    ]
+])
 
     # ================= WELCOME TEXT =================
 
